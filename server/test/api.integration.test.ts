@@ -140,7 +140,7 @@ beforeAll(async () => {
 
   execFileSync(
     process.execPath,
-    [path.join(serverRoot, 'node_modules', 'prisma', 'build', 'index.js'), 'migrate', 'deploy', '--schema', schemaPath],
+    [path.join(serverRoot, 'node_modules', 'prisma', 'build', 'index.js'), 'db', 'push', '--schema', schemaPath, '--skip-generate'],
     { cwd: serverRoot, env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: 'pipe' },
   );
 

@@ -112,7 +112,7 @@ npx playwright install chromium   # once per machine
 npm run test:e2e
 ```
 
-Backend integration tests use `server/prisma/test.db`; Playwright uses `server/prisma/e2e.db`. Neither uses `server/prisma/dev.db`. Test databases are recreated/migrated/seeded automatically. E2E tests run against a production build and start temporary API/web servers on ports 5000/5173, so stop any existing processes on those ports first.
+Backend integration tests use `server/prisma/test.db`; Playwright uses `server/prisma/e2e.db`. Neither uses `server/prisma/dev.db`. Test databases are recreated, synchronized from the Prisma schema, and seeded automatically. E2E tests run against a production build and start temporary API/web servers on ports 5000/5173, so stop any existing processes on those ports first.
 
 ### GitHub Actions
 

@@ -19,7 +19,7 @@ const env = { ...process.env, DATABASE_URL: databaseUrl, JWT_SECRET: 'e2e-test-s
 
 execFileSync(
   process.execPath,
-  [prismaCli, 'migrate', 'deploy', '--schema', path.join(serverRoot, 'prisma', 'schema.prisma')],
+  [prismaCli, 'db', 'push', '--schema', path.join(serverRoot, 'prisma', 'schema.prisma'), '--skip-generate'],
   { cwd: serverRoot, env, stdio: 'inherit' },
 );
 
