@@ -1,0 +1,21 @@
+{
+  "name": "shipment-app",
+  "version": "1.0.0",
+  "description": "Meridian Logistics Group - multi-warehouse shipment and inventory control system",
+  "scripts": {
+    "setup": "npm --prefix server install && npm --prefix client install && npm --prefix server run seed",
+    "dev": "npm --prefix server run dev",
+    "start": "npm --prefix server run start",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "seed": "npm --prefix server run seed",
+    "test": "npm run test --prefix client && npm run test --prefix server",
+    "test:e2e": "npm run build && node e2e/setup.mjs && playwright test",
+    "test:e2e:headed": "npm run build && node e2e/setup.mjs && playwright test --headed"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}

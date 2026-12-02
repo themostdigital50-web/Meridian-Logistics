@@ -1,0 +1,7 @@
+node_modules/
+dist/
+build/
+.next/
+.git/
+package-lock.json
+yarn.lock
