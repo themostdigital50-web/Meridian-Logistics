@@ -77,6 +77,7 @@ Employees are always scoped to their own warehouse on the server; changing a URL
 # First time
 npm --prefix server install
 npm --prefix client install
+cp server/.env.example server/.env # create local env; replace the JWT secret
 npm --prefix server run seed        # creates warehouses, users, products, stock, shipments
 
 # Terminal 1 - API (http://127.0.0.1:5000)
@@ -113,6 +114,16 @@ npm run test:e2e
 
 Backend integration tests use `server/prisma/test.db`; Playwright uses `server/prisma/e2e.db`. Neither uses `server/prisma/dev.db`. Test databases are recreated/migrated/seeded automatically. E2E tests run against a production build and start temporary API/web servers on ports 5000/5173, so stop any existing processes on those ports first.
 
+### GitHub Actions
+
+`.github/workflows/ci.yml` runs three jobs on pushes to `main`/`master`, pull requests, and manual dispatches:
+
+1. **Lint, typecheck, and build**
+2. **Frontend and backend tests**
+3. **Playwright full-stack E2E**, installing Chromium and uploading failure artifacts
+
+CI uses Node from `.nvmrc`, `npm ci`, committed lockfiles, and non-production test secrets. No `.env` file is required in GitHub; configure production secrets in the hosting platform, not in this repository.
+
 ## Main endpoints
 
 - `POST /api/auth/login`, `GET /api/auth/me`
@@ -144,4 +155,5 @@ If the client later needs hosted databases, change `DATABASE_URL` and the Prisma
 - Change `JWT_SECRET` in `server/.env` before any real deployment.
 - CORS is restricted via `CORS_ORIGIN` in `server/.env` (comma-separated). It defaults to the local Vite origins; set it to your production frontend URL, e.g. `CORS_ORIGIN="https://logistics.example.com"`. Requests without an `Origin` header (mobile apps, curl, server-to-server) are still allowed.
 #   M e r i d i a n - L o g i s t i c s  
+ #   M e r i d i a n - L o g i s t i c s  
  
