@@ -60,6 +60,46 @@ body {
   background: transparent;
 }
 
+/* Live tracking map markers */
+.tracking-marker,
+.tracking-place {
+  background: transparent;
+  border: 0;
+}
+
+.tracking-pulse {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #00b1a4;
+  border: 4px solid white;
+  box-shadow: 0 0 0 6px rgb(0 177 164 / 20%);
+  animation: tracking-pulse 1.8s ease-out infinite;
+}
+
+@keyframes tracking-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px rgb(0 177 164 / 25%); }
+  50% { box-shadow: 0 0 0 10px rgb(0 177 164 / 5%); }
+}
+
+.tracking-place-dot {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 3px solid white;
+  color: white;
+  font-size: 10px;
+  font-weight: 800;
+  box-shadow: 0 2px 8px rgb(15 23 42 / 25%);
+}
+
+.tracking-place-dot.origin { background: #16335a; }
+.tracking-place-dot.destination { background: #0f766e; }
+
+
 input[type="search"]::-webkit-search-cancel-button {
   cursor: pointer;
 }

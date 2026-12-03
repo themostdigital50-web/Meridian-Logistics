@@ -24,6 +24,8 @@ export interface Warehouse {
   name: string;
   location: string;
   address: string;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface Product {
@@ -78,6 +80,64 @@ export interface Shipment {
   createdAt: string;
   items: ShipmentItem[];
   history: ShipmentHistory[];
+  progressPercent?: number;
+  estimatedArrival?: string | null;
+  etaConfidence?: EtaConfidence | null;
+  tracking?: ShipmentTracking | null;
+}
+
+export type EtaConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
+export type MilestoneCode =
+  | 'CREATED'
+  | 'PICKED_UP'
+  | 'DEPARTED_ORIGIN'
+  | 'CHECKPOINT'
+  | 'ARRIVED_DESTINATION'
+  | 'DELIVERED'
+  | 'DELAYED';
+export type TrackingSource = 'DRIVER' | 'SIMULATED' | 'DEVICE' | 'IMPORT';
+
+export interface TrackingPoint {
+  id: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number | null;
+  speedKph?: number | null;
+  heading?: number | null;
+  source: TrackingSource;
+  capturedAt: string;
+}
+
+export interface ShipmentMilestone {
+  id: string;
+  code: MilestoneCode;
+  occurredAt: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  note?: string | null;
+}
+
+export interface ShipmentTracking {
+  shipmentId: string;
+  referenceNumber: string;
+  status: ShipmentStatus;
+  progressPercent: number;
+  travelledKm: number;
+  plannedDistanceKm: number | null;
+  estimatedArrival: string | null;
+  etaConfidence: EtaConfidence | null;
+  lastLocationAt: string | null;
+  origin: { name: string; code: string; latitude: number | null; longitude: number | null };
+  destination: {
+    name: string | null;
+    code: string | null;
+    address: string;
+    latitude: number | null;
+    longitude: number | null;
+  };
+  latestPoint: TrackingPoint | null;
+  trail: TrackingPoint[];
+  milestones: ShipmentMilestone[];
 }
 
 export interface ActivityLog {

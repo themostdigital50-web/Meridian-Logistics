@@ -1,4 +1,13 @@
-import { PrismaClient, Role, ShipmentStatus, ActivityType, StockMovementType } from '@prisma/client';
+import {
+  PrismaClient,
+  Role,
+  ShipmentStatus,
+  ActivityType,
+  StockMovementType,
+  MilestoneCode,
+  EtaConfidence,
+  TrackingSource,
+} from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { config } from 'dotenv';
 
@@ -10,6 +19,8 @@ async function main() {
   console.log('🌱 Seeding database...');
 
   await prisma.activityLog.deleteMany();
+  await prisma.shipmentMilestone.deleteMany();
+  await prisma.shipmentTrackingPoint.deleteMany();
   await prisma.shipmentHistory.deleteMany();
   await prisma.shipmentItem.deleteMany();
   await prisma.shipment.deleteMany();
@@ -25,6 +36,8 @@ async function main() {
       name: 'Johannesburg Central Hub',
       location: 'Johannesburg, Gauteng',
       address: '14 Logistics Avenue, Aeroport, Kempton Park',
+      latitude: -26.1367,
+      longitude: 28.2411,
     },
   });
 
@@ -34,6 +47,8 @@ async function main() {
       name: 'Cape Town Distribution Center',
       location: 'Cape Town, Western Cape',
       address: '88 Harbour Road, Bellville South',
+      latitude: -33.9249,
+      longitude: 18.4241,
     },
   });
 
@@ -43,6 +58,8 @@ async function main() {
       name: 'Durban Port Terminal',
       location: 'Durban, KwaZulu-Natal',
       address: '4 Bayhead Road, Maydon Wharf',
+      latitude: -29.8587,
+      longitude: 31.0218,
     },
   });
 
@@ -223,6 +240,11 @@ async function main() {
       status: ShipmentStatus.IN_TRANSIT,
       expectedDelivery: tomorrow,
       createdById: employeeJNB.id,
+      plannedDistanceKm: 1420,
+      travelledKm: 430,
+      progressPercent: 30,
+      estimatedArrival: new Date(now.getTime() + 16 * 60 * 60 * 1000),
+      etaConfidence: EtaConfidence.HIGH,
       items: {
         create: [
           { productId: p1.id, quantity: 5 },
@@ -259,6 +281,11 @@ async function main() {
       status: ShipmentStatus.DELAYED,
       expectedDelivery: pastDue,
       createdById: employeeJNB.id,
+      plannedDistanceKm: 690,
+      travelledKm: 180,
+      progressPercent: 26,
+      estimatedArrival: new Date(now.getTime() + 9 * 60 * 60 * 1000),
+      etaConfidence: EtaConfidence.MEDIUM,
       items: {
         create: [
           { productId: p3.id, quantity: 50 },
@@ -283,6 +310,71 @@ async function main() {
         ],
       },
     },
+  });
+
+  await prisma.shipmentTrackingPoint.createMany({
+    data: [
+      {
+        shipmentId: shp1.id,
+        latitude: -26.9165,
+        longitude: 27.2717,
+        speedKph: 62,
+        accuracyMeters: 25,
+        source: TrackingSource.SIMULATED,
+        capturedAt: new Date(now.getTime() - 60 * 60 * 1000),
+      },
+      {
+        shipmentId: shp1.id,
+        latitude: -27.6963,
+        longitude: 26.3023,
+        speedKph: 71,
+        accuracyMeters: 18,
+        source: TrackingSource.SIMULATED,
+        capturedAt: new Date(now.getTime() - 30 * 60 * 1000),
+      },
+      {
+        shipmentId: shp1.id,
+        latitude: -28.4762,
+        longitude: 25.3329,
+        speedKph: 68,
+        accuracyMeters: 20,
+        source: TrackingSource.SIMULATED,
+        capturedAt: now,
+      },
+    ],
+  });
+
+  await prisma.shipmentMilestone.createMany({
+    data: [
+      {
+        shipmentId: shp1.id,
+        code: MilestoneCode.CREATED,
+        createdById: employeeJNB.id,
+        occurredAt: yesterday,
+        note: 'Shipment registered at Johannesburg hub.',
+      },
+      {
+        shipmentId: shp1.id,
+        code: MilestoneCode.PICKED_UP,
+        createdById: managerJNB.id,
+        occurredAt: new Date(now.getTime() - 90 * 60 * 1000),
+        note: 'Loaded onto express freight.',
+      },
+      {
+        shipmentId: shp1.id,
+        code: MilestoneCode.DEPARTED_ORIGIN,
+        createdById: managerJNB.id,
+        occurredAt: new Date(now.getTime() - 70 * 60 * 1000),
+        note: 'Left Johannesburg central hub.',
+      },
+      {
+        shipmentId: shp2.id,
+        code: MilestoneCode.CREATED,
+        createdById: employeeJNB.id,
+        occurredAt: pastDue,
+        note: 'Shipment registered at Johannesburg hub.',
+      },
+    ],
   });
 
   console.log('✅ Shipments created');

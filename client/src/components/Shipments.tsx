@@ -15,13 +15,16 @@ import {
   primaryButtonClass,
   secondaryButtonClass,
 } from './ui';
-import type { Product, Shipment, ShipmentStatus, Warehouse } from '../types';
+import { ShipmentTracking } from './ShipmentTracking';
+import type { Product, Shipment, ShipmentStatus, User, Warehouse } from '../types';
 
 interface ShipmentsProps {
+  user: User;
   selectedWarehouse: string;
   globalSearch: string;
   setGlobalSearch: (value: string) => void;
   liveRevision: number;
+  trackingRevision: number;
 }
 
 interface DraftItem {
@@ -38,7 +41,7 @@ const statuses: (ShipmentStatus | 'ALL')[] = [
   'CANCELLED',
 ];
 
-export function Shipments({ selectedWarehouse, globalSearch, setGlobalSearch, liveRevision }: ShipmentsProps) {
+export function Shipments({ user, selectedWarehouse, globalSearch, setGlobalSearch, liveRevision, trackingRevision }: ShipmentsProps) {
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -341,7 +344,7 @@ export function Shipments({ selectedWarehouse, globalSearch, setGlobalSearch, li
           title={selected.referenceNumber}
           subtitle={`Registered by ${selected.createdBy?.fullName ?? '—'} on ${formatDateTime(selected.createdAt)}`}
           onClose={() => setSelected(null)}
-          width="max-w-2xl"
+          width="max-w-4xl"
         >
           {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
           <div className="flex flex-wrap items-center gap-3 mb-5">
@@ -385,6 +388,12 @@ export function Shipments({ selectedWarehouse, globalSearch, setGlobalSearch, li
               </form>
             </div>
           </div>
+
+          <ShipmentTracking
+            shipmentId={selected.id}
+            refreshKey={trackingRevision}
+            canShareLocation={user.role === 'ADMIN' || user.warehouseId === selected.originWarehouseId}
+          />
 
           <div className="mt-6">
             <h4 className="text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-3">Shipment history</h4>

@@ -52,12 +52,15 @@ export function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [shipmentRevision, setShipmentRevision] = useState(0);
   const [inventoryRevision, setInventoryRevision] = useState(0);
+  const [trackingRevision, setTrackingRevision] = useState(0);
 
   const handleLiveEvent = useCallback((type: string) => {
     if (type === 'shipment-created' || type === 'shipment-updated') {
       setShipmentRevision((value) => value + 1);
     } else if (type === 'stock-adjusted') {
       setInventoryRevision((value) => value + 1);
+    } else if (type === 'shipment-location' || type === 'shipment-milestone' || type === 'eta-updated') {
+      setTrackingRevision((value) => value + 1);
     }
   }, []);
 
@@ -141,10 +144,12 @@ export function App() {
           )}
           {activeTab === 'shipments' && (
             <Shipments
+              user={user}
               selectedWarehouse={selectedWarehouse}
               globalSearch={globalSearch}
               setGlobalSearch={setGlobalSearch}
               liveRevision={shipmentRevision}
+              trackingRevision={trackingRevision}
             />
           )}
           {activeTab === 'inventory' && (

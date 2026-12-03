@@ -9,9 +9,13 @@ import {
   Role,
   ShipmentStatus,
   ActivityType,
+  EtaConfidence,
+  MilestoneCode,
   StockMovementType,
+  TrackingSource,
 } from '@prisma/client';
 import { addEventClient, broadcast, removeEventClient } from './events';
+import { calculateTrackingSnapshot, deriveMilestones, haversineKm } from './tracking';
 
 dotenv.config();
 
@@ -65,6 +69,9 @@ interface AuthRequest extends Request {
 
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : 'Unexpected server error';
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
 
 const authenticateToken = (req: Request, res: Response, next: NextFunction): void => {
   const header = req.headers.authorization;
@@ -152,6 +159,182 @@ const shipmentScope = (scope?: string): Prisma.ShipmentWhereInput =>
 
 const inventoryScope = (scope?: string): Prisma.InventoryStockWhereInput =>
   scope ? { warehouseId: scope } : {};
+
+const trackingInclude = {
+  originWarehouse: true,
+  destinationWarehouse: true,
+  trackingPoints: { orderBy: { capturedAt: 'asc' as const } },
+  milestones: { orderBy: { occurredAt: 'asc' as const } },
+} satisfies Prisma.ShipmentInclude;
+
+type TrackingShipment = Prisma.ShipmentGetPayload<{ include: typeof trackingInclude }>;
+
+const canViewShipment = (user: AuthUser, shipment: { originWarehouseId: string; destinationWarehouseId: string | null }): boolean =>
+  user.role === Role.ADMIN ||
+  shipment.originWarehouseId === user.warehouseId ||
+  shipment.destinationWarehouseId === user.warehouseId;
+
+const serializeTracking = (shipment: TrackingShipment) => {
+  const points = shipment.trackingPoints;
+  const latest = points[points.length - 1] ?? null;
+  return {
+    shipmentId: shipment.id,
+    referenceNumber: shipment.referenceNumber,
+    status: shipment.status,
+    progressPercent: shipment.progressPercent,
+    travelledKm: shipment.travelledKm,
+    plannedDistanceKm: shipment.plannedDistanceKm,
+    estimatedArrival: shipment.estimatedArrival,
+    etaConfidence: shipment.etaConfidence,
+    lastLocationAt: latest?.capturedAt ?? shipment.lastLocationAt,
+    origin: {
+      name: shipment.originWarehouse.name,
+      code: shipment.originWarehouse.code,
+      latitude: shipment.originWarehouse.latitude,
+      longitude: shipment.originWarehouse.longitude,
+    },
+    destination: {
+      name: shipment.destinationWarehouse?.name ?? null,
+      code: shipment.destinationWarehouse?.code ?? null,
+      address: shipment.destinationAddress,
+      latitude: shipment.destinationWarehouse?.latitude ?? null,
+      longitude: shipment.destinationWarehouse?.longitude ?? null,
+    },
+    latestPoint: latest,
+    trail: points.slice(-150),
+    milestones: shipment.milestones,
+  };
+};
+
+/** Recalculates progress/ETA, creates inferred milestones, and persists the snapshot. */
+const refreshTracking = async (shipmentId: string, userId: string) => {
+  const shipment = await prisma.shipment.findUnique({ where: { id: shipmentId }, include: trackingInclude });
+  if (!shipment) return null;
+
+  const snapshot = calculateTrackingSnapshot({
+    shipment,
+    origin: shipment.originWarehouse,
+    destination: shipment.destinationWarehouse ?? { latitude: null, longitude: null },
+    points: shipment.trackingPoints,
+  });
+
+  const latestPoint = shipment.trackingPoints[shipment.trackingPoints.length - 1];
+  const codes = deriveMilestones({
+    status: shipment.status,
+    origin: shipment.originWarehouse,
+    destination: shipment.destinationWarehouse ?? { latitude: null, longitude: null },
+    point: latestPoint ?? { latitude: null, longitude: null },
+    existing: shipment.milestones.map((milestone) => milestone.code),
+  });
+
+  const createdCodes = await prisma.$transaction(async (tx) => {
+    const created: MilestoneCode[] = [];
+    for (const code of codes) {
+      if (shipment.milestones.some((milestone) => milestone.code === code)) continue;
+      await tx.shipmentMilestone.create({
+        data: {
+          shipmentId,
+          code,
+          createdById: userId,
+          latitude: latestPoint?.latitude,
+          longitude: latestPoint?.longitude,
+          note: `Inferred from ${latestPoint ? 'live GPS' : 'shipment status'}.`,
+        },
+      });
+      created.push(code);
+    }
+
+    await tx.shipment.update({
+      where: { id: shipmentId },
+      data: {
+        travelledKm: snapshot.travelledKm,
+        progressPercent: snapshot.progressPercent,
+        estimatedArrival: snapshot.estimatedArrival,
+        etaConfidence: snapshot.etaConfidence,
+        lastLatitude: latestPoint?.latitude ?? shipment.lastLatitude,
+        lastLongitude: latestPoint?.longitude ?? shipment.lastLongitude,
+        lastLocationAt: latestPoint?.capturedAt ?? shipment.lastLocationAt,
+      },
+    });
+
+    return created;
+  });
+
+  const updated = await prisma.shipment.findUniqueOrThrow({ where: { id: shipmentId }, include: trackingInclude });
+  return { summary: serializeTracking(updated), snapshot, createdCodes };
+};
+
+interface IncomingPoint {
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number | null;
+  speedKph?: number | null;
+  heading?: number | null;
+  capturedAt?: Date;
+  source: TrackingSource;
+}
+
+const recordTrackingPoint = async (shipmentId: string, user: AuthUser, point: IncomingPoint) => {
+  const shipment = await prisma.shipment.findUnique({
+    where: { id: shipmentId },
+    include: { originWarehouse: true, destinationWarehouse: true },
+  });
+  if (!shipment) return { status: 404 as const, error: 'Shipment not found' };
+  if (user.role !== Role.ADMIN && shipment.originWarehouseId !== user.warehouseId) {
+    return { status: 403 as const, error: 'Access denied: warehouse scope' };
+  }
+
+  const created = await prisma.shipmentTrackingPoint.create({
+    data: {
+      shipmentId,
+      latitude: point.latitude,
+      longitude: point.longitude,
+      accuracyMeters: point.accuracyMeters ?? null,
+      speedKph: point.speedKph ?? null,
+      heading: point.heading ?? null,
+      source: point.source,
+      capturedAt: point.capturedAt ?? new Date(),
+    },
+  });
+
+  const tracking = await refreshTracking(shipmentId, user.userId);
+  broadcast(
+    'shipment-location',
+    {
+      shipmentId,
+      referenceNumber: shipment.referenceNumber,
+      latitude: created.latitude,
+      longitude: created.longitude,
+      capturedAt: created.capturedAt,
+      progressPercent: tracking?.snapshot.progressPercent ?? 0,
+      originWarehouseId: shipment.originWarehouseId,
+    },
+    shipment.originWarehouseId,
+  );
+
+  if (tracking) {
+    broadcast(
+      'eta-updated',
+      {
+        shipmentId,
+        referenceNumber: shipment.referenceNumber,
+        progressPercent: tracking.snapshot.progressPercent,
+        estimatedArrival: tracking.snapshot.estimatedArrival,
+        originWarehouseId: shipment.originWarehouseId,
+      },
+      shipment.originWarehouseId,
+    );
+    tracking.createdCodes.forEach((code) =>
+      broadcast(
+        'shipment-milestone',
+        { shipmentId, code, originWarehouseId: shipment.originWarehouseId },
+        shipment.originWarehouseId,
+      ),
+    );
+  }
+
+  return { status: 200 as const, summary: tracking?.summary };
+};
 
 const logActivity = (
   userId: string,
@@ -532,6 +715,15 @@ app.post('/api/shipments', authenticateToken, async (req, res) => {
       }
     }
 
+    const originWarehouse = await prisma.warehouse.findUnique({ where: { id: auth.warehouseId } });
+    const destinationWarehouse = destinationWarehouseId
+      ? await prisma.warehouse.findUnique({ where: { id: destinationWarehouseId } })
+      : null;
+    const plannedDistanceKm = haversineKm(
+      originWarehouse ?? { latitude: null, longitude: null },
+      destinationWarehouse ?? { latitude: null, longitude: null },
+    );
+
     const year = new Date().getFullYear();
     const count = await prisma.shipment.count({
       where: { referenceNumber: { startsWith: `SHP-${year}-` } },
@@ -553,7 +745,14 @@ app.post('/api/shipments', authenticateToken, async (req, res) => {
           status: ShipmentStatus.PENDING,
           expectedDelivery: new Date(expectedDelivery),
           createdById: auth.userId,
+          plannedDistanceKm: plannedDistanceKm > 0 ? Math.round(plannedDistanceKm * 10) / 10 : null,
+          progressPercent: 5,
+          estimatedArrival: new Date(expectedDelivery),
+          etaConfidence: EtaConfidence.LOW,
           items: { create: cleanItems },
+          milestones: {
+            create: { code: MilestoneCode.CREATED, createdById: auth.userId },
+          },
           history: {
             create: {
               previousStatus: null,
@@ -599,6 +798,136 @@ app.post('/api/shipments', authenticateToken, async (req, res) => {
       res.status(400).json({ error: 'One or more referenced records do not exist' });
       return;
     }
+    res.status(500).json({ error: message(error) });
+  }
+});
+
+/** Current location, GPS trail, milestones and ETA for one shipment. */
+app.get('/api/shipments/:id/tracking', authenticateToken, async (req, res) => {
+  try {
+    const auth = (req as AuthRequest).user!;
+    const shipment = await prisma.shipment.findUnique({
+      where: { id: String(req.params.id) },
+      include: trackingInclude,
+    });
+    if (!shipment) {
+      res.status(404).json({ error: 'Shipment not found' });
+      return;
+    }
+    if (!canViewShipment(auth, shipment)) {
+      res.status(403).json({ error: 'Access denied: warehouse scope' });
+      return;
+    }
+    res.json(serializeTracking(shipment));
+  } catch (error) {
+    res.status(500).json({ error: message(error) });
+  }
+});
+
+/** Accepts a GPS ping from a driver mobile view or an integrated device. */
+app.post('/api/shipments/:id/location', authenticateToken, async (req, res) => {
+  try {
+    const auth = (req as AuthRequest).user!;
+    const {
+      latitude,
+      longitude,
+      accuracyMeters,
+      speedKph,
+      heading,
+      capturedAt,
+      source,
+    } = req.body as Record<string, unknown>;
+
+    if (!isFiniteNumber(latitude) || !isFiniteNumber(longitude) ||
+        latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      res.status(400).json({ error: 'Valid latitude and longitude are required' });
+      return;
+    }
+    if (accuracyMeters !== undefined && accuracyMeters !== null &&
+        (!isFiniteNumber(accuracyMeters) || accuracyMeters < 0)) {
+      res.status(400).json({ error: 'Accuracy must be a positive number' });
+      return;
+    }
+    if (speedKph !== undefined && speedKph !== null &&
+        (!isFiniteNumber(speedKph) || speedKph < 0 || speedKph > 300)) {
+      res.status(400).json({ error: 'Speed must be between 0 and 300 kph' });
+      return;
+    }
+    if (heading !== undefined && heading !== null &&
+        (!isFiniteNumber(heading) || heading < 0 || heading > 360)) {
+      res.status(400).json({ error: 'Heading must be between 0 and 360 degrees' });
+      return;
+    }
+
+    const parsedDate = capturedAt ? new Date(String(capturedAt)) : new Date();
+    if (Number.isNaN(parsedDate.getTime())) {
+      res.status(400).json({ error: 'Invalid capture time' });
+      return;
+    }
+
+    const result = await recordTrackingPoint(String(req.params.id), auth, {
+      latitude,
+      longitude,
+      accuracyMeters: accuracyMeters ?? null,
+      speedKph: speedKph ?? null,
+      heading: heading ?? null,
+      capturedAt: parsedDate,
+      source: source === 'SIMULATED' ? TrackingSource.SIMULATED : TrackingSource.DRIVER,
+    });
+
+    if (result.status !== 200) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.summary);
+  } catch (error) {
+    res.status(500).json({ error: message(error) });
+  }
+});
+
+/** Demo helper: advances a shipment along its route without a real GPS device. */
+app.post('/api/shipments/:id/tracking/simulate', authenticateToken, async (req, res) => {
+  try {
+    const auth = (req as AuthRequest).user!;
+    const shipment = await prisma.shipment.findUnique({
+      where: { id: String(req.params.id) },
+      include: {
+        originWarehouse: true,
+        destinationWarehouse: true,
+        trackingPoints: { orderBy: { capturedAt: 'asc' } },
+      },
+    });
+    if (!shipment) {
+      res.status(404).json({ error: 'Shipment not found' });
+      return;
+    }
+    if (auth.role !== Role.ADMIN && shipment.originWarehouseId !== auth.warehouseId) {
+      res.status(403).json({ error: 'Access denied: warehouse scope' });
+      return;
+    }
+
+    const origin = shipment.originWarehouse;
+    const destination = shipment.destinationWarehouse;
+    if (!origin.latitude || !origin.longitude || !destination?.latitude || !destination.longitude) {
+      res.status(400).json({ error: 'Simulation needs warehouse coordinates' });
+      return;
+    }
+
+    const latest = shipment.trackingPoints[shipment.trackingPoints.length - 1];
+    const from = latest ?? { latitude: origin.latitude, longitude: origin.longitude };
+    const remainingKm = haversineKm(from, destination);
+    const fraction = remainingKm <= 0.5 ? 1 : Math.min(1, Math.max(2, remainingKm * 0.12) / remainingKm);
+
+    const result = await recordTrackingPoint(shipment.id, auth, {
+      latitude: from.latitude + (destination.latitude - from.latitude) * fraction,
+      longitude: from.longitude + (destination.longitude - from.longitude) * fraction,
+      speedKph: 65,
+      accuracyMeters: 20,
+      source: TrackingSource.SIMULATED,
+    });
+
+    res.status(result.status).json(result.status === 200 ? result.summary : { error: result.error });
+  } catch (error) {
     res.status(500).json({ error: message(error) });
   }
 });
@@ -670,7 +999,29 @@ app.patch('/api/shipments/:id/status', authenticateToken, async (req, res) => {
       updated.originWarehouseId,
     );
 
-    res.json(updated);
+    const tracking = await refreshTracking(updated.id, auth.userId);
+    if (tracking) {
+      broadcast(
+        'eta-updated',
+        {
+          shipmentId: updated.id,
+          referenceNumber: updated.referenceNumber,
+          progressPercent: tracking.snapshot.progressPercent,
+          estimatedArrival: tracking.snapshot.estimatedArrival,
+          originWarehouseId: updated.originWarehouseId,
+        },
+        updated.originWarehouseId,
+      );
+      tracking.createdCodes.forEach((code) =>
+        broadcast(
+          'shipment-milestone',
+          { shipmentId: updated.id, code, originWarehouseId: updated.originWarehouseId },
+          updated.originWarehouseId,
+        ),
+      );
+    }
+
+    res.json({ ...updated, tracking: tracking?.summary });
   } catch (error) {
     res.status(500).json({ error: message(error) });
   }

@@ -1,159 +1,252 @@
 # Meridian Logistics Group — Operations Control
 
-A web-based, multi-location shipment and warehouse management system for **Meridian Logistics Group**. It gives employees fast operational tools, managers a central view of performance, and administrators full control of access and configuration.
+A practical warehouse and shipment control app for **Meridian Logistics Group**. It gives employees the day-to-day tools, managers a live view of performance, and administrators control over people and permissions.
 
-## Company documentation
+The app is built with React + Vite on the front and Express + Prisma + SQLite on the back. It runs locally with almost no setup, and it is structured so the SQLite database can later be swapped for PostgreSQL or MySQL.
 
-The company mark is the navy-and-teal compass supplied as `comp logo.png`. It appears in the application sidebar, the login screen, the report masthead, exported reports, and the in-app **Company** page.
+---
 
-| Brand colour | Hex | Use |
-| --- | --- | --- |
-| Deep navy | `#16335A` | Primary — sidebar, headers, actions, navigation |
-| Cool slate | slate palette | Secondary surfaces, borders and muted text |
-| White | `#FFFFFF` | Main interface background |
-| Teal | `#00B1A4` | Accent — successful operations, active states, indicators |
-| Amber | amber palette | Warnings, pending shipments, low stock |
-| Red | red palette | Critical alerts and delayed shipments |
+## What you can do
 
-Exported CSV reports are branded with the company name, report period, warehouse context and generation timestamp. The in-app Company page documents locations, brand standards and the role-based access guide.
+- Register and track shipments with automatic `SHP-YYYY-NNNN` references.
+- Update shipment status and keep a full history of every change.
+- Watch **live tracking** on a map, with a GPS trail, milestone progress, and an automatically refreshed ETA.
+- Share GPS from a driver's browser, or use **Send demo ping** when you do not have a device handy.
+- Manage stock per warehouse, record IN/OUT/SET movements, and see low-stock alerts.
+- Create users, change roles, and keep warehouse access scoped.
+- Run daily/monthly reports and export CSV files.
+- See live updates across open screens using Server-Sent Events (SSE).
 
-## Architecture and communication
+The dashboard refreshes every 15 seconds. Shipments, inventory, and tracking use SSE so other people's changes show up without a manual refresh. Reports stay on demand because they are heavier to calculate.
 
-```
-Browser (React SPA)
-   │  JSON over HTTPS/HTTP  ·  Authorization: Bearer <JWT>
-   ▼
-Vite dev server (port 5173) ── /api/* proxy ──▶ Express API (port 5000)
-                                                    │
-                                                    │ Prisma ORM
-                                                    ▼
-                                              SQLite (prisma/dev.db)
-```
+---
 
-- **Frontend → backend:** The React app calls REST endpoints under `/api`. In development, Vite proxies those calls to the Express API, so the browser only talks to one origin (no CORS surprises). In production the built `client/dist` can be served by any static host with `/api` routed to the API.
-- **Backend → database:** All persistence goes through Prisma. The schema models warehouses, users, products, per-warehouse stock, shipments, shipment items, shipment history, activity logs, and an immutable stock-movement ledger.
-- **Authentication:** `POST /api/auth/login` verifies a bcrypt hash and issues a signed JWT (12 hours). Every other endpoint verifies the token; role checks run on the server, not just in the UI.
+## Quick start
 
-## Technology choices and why
-
-| Layer | Choice | Reason |
-| --- | --- | --- |
-| UI | React 19 + TypeScript + Vite | Fast, typed, component-based; quick iteration and a small production bundle. |
-| Styling | Tailwind CSS v4 | Consistent enterprise design tokens; light theme, navy primary, restrained borders/shadows; responsive without custom CSS frameworks. |
-| Icons | lucide-react | Clean, uniform icon set that suits an enterprise UI. |
-| API | Node.js + Express 5 + TypeScript | Simple, explicit REST surface; easy to host anywhere Node runs. |
-| Data access | Prisma 6 | Typed queries, migrations, and portable schema — the same model can later target PostgreSQL/MySQL without rewriting queries. |
-| Database | SQLite | Zero setup for this deployment; can be swapped for a server database via `DATABASE_URL` when the client scales. |
-| Auth | JWT + bcryptjs | Stateless sessions, role claims in the token, no server-side session store. |
-
-## Roles and permissions
-
-| Capability | Administrator | Manager | Employee |
-| --- | --- | --- | --- |
-| Manager dashboard (all metrics) | ✅ | ✅ | ✅ (operational metrics/alerts only) |
-| Employee activity, audit logs, warehouse performance | ✅ | ✅ | ❌ |
-| Register / track / update shipments | ✅ | ✅ | ✅ |
-| Adjust stock, view movement ledger | ✅ | ✅ | ✅ (own warehouse) |
-| Register products | ✅ | ✅ | ❌ |
-| View employees | ✅ | ✅ (own warehouse) | ❌ |
-| Create / edit users, roles and permissions | ✅ | ❌ | ❌ |
-| Reports and CSV export | ✅ | ✅ | ❌ |
-| Warehouse context switching | All warehouses | Own warehouse | Own warehouse |
-
-Employees are always scoped to their own warehouse on the server; changing a URL or token cannot grant access to sensitive reports or management settings.
-
-## Features delivered
-
-1. **Manager dashboard** — total/incoming/outgoing shipments, pending/in-transit/delayed/completed, on-time rate, total inventory units, low-stock alerts, warehouse activity, employee activity, recent audit log, and a 14-day shipment trend chart. Auto-refreshes every 15 seconds.
-2. **Shipment management** — register shipments with auto-generated `SHP-YYYY-NNNN` references, destination address/warehouse, line items, status updates with notes, full history timeline, delayed filter, search, sorting and pagination.
-3. **Inventory management** — product registration, per-warehouse stock, IN/OUT/SET adjustments with reasons, low-stock badges and alerts, and a stock movement ledger.
-4. **Employee management** — staff list, create accounts, change roles/warehouses (admin only), activity overview, and an explicit permissions matrix.
-5. **Reporting** — daily/monthly shipment reports, status breakdown, inventory movement summary, delayed shipment report with days overdue, warehouse performance statistics, audit log, and CSV export.
-6. **Access control** — enforced by middleware on every protected endpoint and reflected in the sidebar navigation.
-
-## Running locally
+You need **Node 24** (see `.nvmrc`).
 
 ```bash
-# First time
+# Install dependencies
 npm --prefix server install
 npm --prefix client install
-cp server/.env.example server/.env # create local env; replace the JWT secret
-npm --prefix server run seed        # creates warehouses, users, products, stock, shipments
 
-# Terminal 1 - API (http://127.0.0.1:5000)
-npm --prefix server run dev
+# Create your local environment file
+cp server/.env.example server/.env
+# Then replace JWT_SECRET with a long random value.
 
-# Terminal 2 - Web app (http://127.0.0.1:5173)
-npm --prefix client run dev
+# Create demo data
+npm run seed
+
+# Terminal 1 — API on http://127.0.0.1:5000
+npm run dev
+
+# Terminal 2 — web app on http://127.0.0.1:5173
+npm run dev:client
 ```
 
-Demo accounts (password `password123`): `admin@logistics.com`, `manager.jnb@logistics.com`, `employee.jnb@logistics.com`.
+Open `http://127.0.0.1:5173` and sign in with one of these demo accounts:
 
-You can also run these from the project root: `npm run dev` (API), `npm run dev:client` (web), `npm start` (API in production mode), `npm run seed`, `npm run build`.
+| Role | Email | Password |
+| --- | --- | --- |
+| Administrator | `admin@logistics.com` | `password123` |
+| Manager | `manager.jnb@logistics.com` | `password123` |
+| Employee | `employee.jnb@logistics.com` | `password123` |
 
-Production build: `npm run build`. Then serve `client/dist` statically and run `npm start`.
+On Windows PowerShell, use `Copy-Item server\.env.example server\.env` instead of `cp`.
 
-**If the API prints "running on port 5000" and immediately exits:** another process is already listening on port 5000. Find and stop it with `Get-NetTCPConnection -LocalPort 5000 -State Listen` (PowerShell) or `netstat -ano | findstr :5000`, then `Stop-Process -Id <PID> -Force`.
+---
 
-## Automated testing
+## Environment
 
-```bash
-# Frontend unit/component tests (Vitest + React Testing Library)
-npm --prefix client test
+`server/.env` is not committed. A starting template lives at `server/.env.example`.
 
-# Backend API/integration tests (Vitest + Supertest + isolated SQLite test DB)
-npm --prefix server test
-
-# Everything unit + integration
-npm test
-
-# Full-stack end-to-end tests (Playwright + seeded isolated SQLite DB)
-npx playwright install chromium   # once per machine
-npm run test:e2e
+```env
+PORT=5000
+JWT_SECRET=replace-with-a-long-random-secret
+DATABASE_URL=file:./dev.db
+CORS_ORIGIN=http://127.0.0.1:5173,http://localhost:5173
 ```
 
-Backend integration tests use `server/prisma/test.db`; Playwright uses `server/prisma/e2e.db`. Neither uses `server/prisma/dev.db`. Test databases are recreated, synchronized from the Prisma schema, and seeded automatically. E2E tests run against a production build and start temporary API/web servers on ports 5000/5173, so stop any existing processes on those ports first.
+In production, set these as environment variables on your host rather than committing them.
 
-### GitHub Actions
+---
 
-`.github/workflows/ci.yml` runs three jobs on pushes to `main`/`master`, pull requests, and manual dispatches:
+## Roles, briefly
 
-1. **Lint, typecheck, and build**
-2. **Frontend and backend tests**
-3. **Playwright full-stack E2E**, installing Chromium and uploading failure artifacts
+- **Admin** can see every warehouse and manage users.
+- **Manager** is tied to one warehouse and can view staff, reports, and create products.
+- **Employee** is tied to one warehouse and works with shipments and stock.
 
-CI uses Node from `.nvmrc`, `npm ci`, committed lockfiles, and non-production test secrets. No `.env` file is required in GitHub; configure production secrets in the hosting platform, not in this repository.
+The server enforces access. Hiding a button in the UI is never the only protection. Non-admin tracking reads are allowed for shipments that either leave or arrive at their warehouse; GPS writes are limited to the origin warehouse.
+
+---
+
+## How the pieces talk
+
+```text
+Browser (React SPA)
+   │  REST + Bearer JWT
+   ▼
+Vite dev server  ── /api/* proxy ──▶  Express API
+                                       │
+                                       ▼
+                                  Prisma / SQLite
+```
+
+The browser talks only to the Vite origin during development. Vite proxies `/api/*` to Express, so there are no CORS surprises locally. In production, serve `client/dist` from any static host and route `/api/*` to the API.
+
+For live updates, the browser opens one SSE stream at `GET /api/events?token=...`. `EventSource` cannot set an Authorization header, so the JWT is passed in the query string. The server validates it before opening the stream and scopes events by warehouse.
+
+---
+
+## Live tracking
+
+Open **Shipments → View** on a shipment and scroll to **Live tracking**.
+
+You will see:
+
+- an OpenStreetMap map with origin, destination, GPS trail, and current position
+- a moving marker that updates as new pings arrive
+- a milestone progress bar: registered → picked up → on the road → arrived → delivered
+- an ETA calculated from the planned delivery time and observed speed
+- a short confidence label, because estimates are estimates
+
+Two ways to feed it:
+
+1. **Share my GPS** uses `navigator.geolocation.watchPosition()` in the driver's browser. Browsers require HTTPS for this, except on `localhost`.
+2. **Send demo ping** advances the shipment along its route using the seeded warehouse coordinates. This is useful for demos, tests, and environments without a GPS device.
+
+GPS pings are throttled in the browser and coalesced on the client. The server keeps the full trail, recalculates progress and ETA, infers milestones from status changes and geofences, then broadcasts small SSE events to viewers.
+
+Real background tracking on mobile is limited by browser rules. For a driver who needs location updates while the screen is off, use a native wrapper or a telematics provider. The API shape is the same: just POST to `/api/shipments/:id/location`.
+
+Map tiles come from OpenStreetMap, so the browser needs internet access to draw the map. The rest of the app works offline from the local API.
+
+---
 
 ## Main endpoints
 
-- `POST /api/auth/login`, `GET /api/auth/me`
-- `GET /api/events` — Server-Sent Events stream (JWT via `?token=`; admins receive all warehouses, others only their own)
-- `GET /api/warehouses`
-- `GET /api/dashboard/stats`
-- `GET/POST /api/shipments`, `GET /api/shipments/delayed`, `GET /api/shipments/:id`, `PATCH /api/shipments/:id/status`
-- `GET /api/inventory`, `GET /api/inventory/low-stock`, `GET /api/inventory/movements`, `GET/POST /api/products`, `PATCH /api/inventory/:id`
-- `GET/POST /api/employees`, `GET /api/employees/activity`, `PATCH /api/employees/:id`
-- `GET /api/reports/summary`, `/inventory-movement`, `/delayed-shipments`, `/warehouse-performance`
+```text
+POST   /api/auth/login
+GET    /api/auth/me
+GET    /api/events                         SSE stream (JWT via ?token=)
 
-## Using this for additional warehouses
+GET    /api/warehouses
+GET    /api/dashboard/stats
 
-The data model is warehouse-aware from the start: users, stock, shipments and activity logs all carry a warehouse scope, every query applies that scope, and registering a product automatically creates a zero-quantity stock row in **every** warehouse. To onboard another site, add a `Warehouse` record (via Prisma/seed, or the admin API in a later iteration), assign employees to it, and register products — no frontend redesign is needed.
+GET    /api/shipments
+POST   /api/shipments
+GET    /api/shipments/delayed
+GET    /api/shipments/:id
+PATCH  /api/shipments/:id/status
+GET    /api/shipments/:id/tracking
+POST   /api/shipments/:id/location
+POST   /api/shipments/:id/tracking/simulate
 
-If the client later needs hosted databases, change `DATABASE_URL` and the Prisma `provider`, run `prisma migrate dev`, and the application code stays the same.
+GET    /api/inventory
+GET    /api/inventory/low-stock
+GET    /api/inventory/movements
+GET    /api/products
+POST   /api/products
+PATCH  /api/inventory/:id
 
-## Suggested next milestones
+GET    /api/employees
+GET    /api/employees/activity
+POST   /api/employees
+PATCH  /api/employees/:id
 
-- **M1 — Foundation (done):** schema, auth, RBAC, API shell, design system.
-- **M2 — Operations (done):** shipment lifecycle, inventory ledger, dashboard, employee management.
-- **M3 — Insight (done):** reporting suite, trend/status analytics, CSV export.
-- **M4 — Hardening:** automated tests, rate limiting, configurable CORS, secret management, audit retention rules.
-- **M5 — Deployment:** containerisation, hosted PostgreSQL, CI pipeline, admin UI for adding warehouses.
-- **M6 — Integration:** barcode scanning, carrier tracking webhooks, email/SMS notifications.
+GET    /api/reports/summary
+GET    /api/reports/inventory-movement
+GET    /api/reports/delayed-shipments
+GET    /api/reports/warehouse-performance
+```
 
-## Notes
+---
 
-- Change `JWT_SECRET` in `server/.env` before any real deployment.
-- CORS is restricted via `CORS_ORIGIN` in `server/.env` (comma-separated). It defaults to the local Vite origins; set it to your production frontend URL, e.g. `CORS_ORIGIN="https://logistics.example.com"`. Requests without an `Origin` header (mobile apps, curl, server-to-server) are still allowed.
-#   M e r i d i a n - L o g i s t i c s  
- #   M e r i d i a n - L o g i s t i c s  
- 
+## Tests
+
+```bash
+# Frontend unit/component tests
+npm --prefix client test
+
+# Backend API and integration tests
+npm --prefix server test
+
+# Both together
+npm test
+
+# Full-stack browser tests (first time only)
+npx playwright install chromium
+npm run test:e2e
+```
+
+Backend tests use `server/prisma/test.db`. Playwright uses `server/prisma/e2e.db`. Both are recreated from the Prisma schema and seeded automatically; neither touches your `dev.db`.
+
+E2E tests cover login by role, live inventory updates between two users, CSV export, map/progress/ETA updates, and browser GPS sharing. Playwright starts temporary API and web servers on ports 5000 and 5173, so stop anything already using those ports first.
+
+---
+
+## GitHub Actions
+
+`.github/workflows/ci.yml` runs on pushes to `main`/`master`, pull requests, and manual dispatch:
+
+1. lint, typecheck, and production build
+2. frontend and backend tests
+3. Playwright full-stack E2E, with failure artifacts uploaded
+
+CI uses Node 24 from `.nvmrc` and the committed lockfiles. It supplies test-only secrets; real production secrets belong in your hosting platform.
+
+---
+
+## Production notes
+
+```bash
+npm run build
+npm start
+```
+
+Before going live:
+
+- set a strong `JWT_SECRET`, real `DATABASE_URL`, and your production origin in `CORS_ORIGIN`
+- apply migrations with `npx prisma migrate deploy` in `server/`
+- serve `client/dist` as static files and proxy `/api/*` to the API
+- allow location permissions on the driver-facing origin
+- for SSE behind nginx, disable proxy buffering and keep the read timeout above the 25-second heartbeat
+
+A tiny nginx example:
+
+```nginx
+location /api/events {
+    proxy_pass http://127.0.0.1:5000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 300s;
+}
+```
+
+---
+
+## Project layout
+
+```text
+client/
+  src/components/       UI screens and the tracking map
+  src/lib/              API client, live events, table + tracking helpers
+  src/test/             frontend test setup
+server/
+  prisma/               schema, migrations, seed
+  src/index.ts          Express routes and auth
+  src/events.ts         SSE hub
+  src/tracking.ts       distance, progress, ETA, milestone logic
+  test/                 backend tests
+e2e/                    Playwright specs and database setup
+.github/workflows/      CI pipeline
+```
+
+---
+
+## Brand notes
+
+The navy-and-teal compass in `comp logo.png` is the company mark. Navy is the primary colour, teal marks live/successful states, amber warns, and red is reserved for delayed or critical states. The in-app **Company** page documents locations and the role guide.

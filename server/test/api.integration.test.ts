@@ -5,7 +5,13 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { Express } from 'express';
 import type { PrismaClient, Role } from '@prisma/client';
-import { Role as PrismaRole, ShipmentStatus } from '@prisma/client';
+import {
+  EtaConfidence,
+  MilestoneCode,
+  Role as PrismaRole,
+  ShipmentStatus,
+  TrackingSource,
+} from '@prisma/client';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -45,6 +51,8 @@ const auth = (user: SeedUser): string =>
 
 const clearDatabase = async (): Promise<void> => {
   await prisma.activityLog.deleteMany();
+  await prisma.shipmentMilestone.deleteMany();
+  await prisma.shipmentTrackingPoint.deleteMany();
   await prisma.shipmentHistory.deleteMany();
   await prisma.shipmentItem.deleteMany();
   await prisma.stockMovement.deleteMany();
@@ -65,6 +73,8 @@ const seed = async (): Promise<void> => {
       name: 'Johannesburg Central Hub',
       location: 'Johannesburg',
       address: '14 Logistics Avenue',
+      latitude: -26.1367,
+      longitude: 28.2411,
     },
   });
   const cpt = await prisma.warehouse.create({
@@ -73,6 +83,8 @@ const seed = async (): Promise<void> => {
       name: 'Cape Town Distribution Center',
       location: 'Cape Town',
       address: '88 Harbour Road',
+      latitude: -33.9249,
+      longitude: 18.4241,
     },
   });
 
@@ -120,15 +132,26 @@ const seed = async (): Promise<void> => {
   });
 };
 
-const createShipment = async (warehouseId: string, referenceNumber: string, createdById: string) =>
+const createShipment = async (
+  warehouseId: string,
+  referenceNumber: string,
+  createdById: string,
+  destinationWarehouseId?: string | null,
+) =>
   prisma.shipment.create({
     data: {
       referenceNumber,
       originWarehouseId: warehouseId,
       destinationAddress: '1 Destination Street',
+      destinationWarehouseId: destinationWarehouseId ?? null,
       expectedDelivery: new Date(Date.now() + 86_400_000),
       createdById,
+      plannedDistanceKm: destinationWarehouseId ? 1420 : null,
+      progressPercent: 5,
+      estimatedArrival: new Date(Date.now() + 86_400_000),
+      etaConfidence: EtaConfidence.LOW,
       history: { create: { newStatus: ShipmentStatus.PENDING, updatedById: createdById } },
+      milestones: { create: { code: MilestoneCode.CREATED, createdById } },
     },
   });
 
@@ -400,6 +423,81 @@ describe('inventory movements', () => {
       .set('Authorization', auth(employee))
       .send({ type: 'IN', quantityChange: 'abc' })
       .expect(400);
+  });
+});
+
+describe('shipment tracking', () => {
+  it('returns an empty tracking summary with seeded milestones', async () => {
+    const shipment = await createShipment(jnbWarehouseId, 'SHP-TRACK-1', admin.id, cptWarehouseId);
+
+    const response = await request(app)
+      .get(`/api/shipments/${shipment.id}/tracking`)
+      .set('Authorization', auth(employee))
+      .expect(200);
+
+    expect(response.body).toMatchObject({
+      shipmentId: shipment.id,
+      referenceNumber: 'SHP-TRACK-1',
+      progressPercent: 5,
+      plannedDistanceKm: 1420,
+    });
+    expect(response.body.milestones.map((item: { code: string }) => item.code)).toContain('CREATED');
+    expect(response.body.origin.code).toBe('WH-JNB');
+    expect(response.body.destination.code).toBe('WH-CPT');
+  });
+
+  it('accepts GPS pings, infers milestones, advances progress, and updates ETA', async () => {
+    const shipment = await createShipment(jnbWarehouseId, 'SHP-TRACK-2', admin.id, cptWarehouseId);
+
+    await request(app)
+      .post(`/api/shipments/${shipment.id}/location`)
+      .set('Authorization', auth(employee))
+      .send({ latitude: -26.14, longitude: 28.24, speedKph: 42, source: 'DRIVER' })
+      .expect(200);
+
+    const afterPickup = await prisma.shipment.findUniqueOrThrow({
+      where: { id: shipment.id },
+      include: { milestones: true, trackingPoints: true },
+    });
+    expect(afterPickup.trackingPoints).toHaveLength(1);
+    expect(afterPickup.milestones.map((item) => item.code)).toContain('PICKED_UP');
+
+    const simulated = await request(app)
+      .post(`/api/shipments/${shipment.id}/tracking/simulate`)
+      .set('Authorization', auth(employee))
+      .expect(200);
+
+    expect(simulated.body.trail).toHaveLength(2);
+    expect(simulated.body.progressPercent).toBeGreaterThan(5);
+    expect(simulated.body.estimatedArrival).toEqual(expect.any(String));
+
+    const final = await prisma.shipment.findUniqueOrThrow({
+      where: { id: shipment.id },
+      include: { milestones: true },
+    });
+    expect(final.milestones.map((item) => item.code)).toContain('DEPARTED_ORIGIN');
+    expect(final.progressPercent).toBeGreaterThan(5);
+  });
+
+  it('rejects invalid coordinates and out-of-warehouse tracking writes', async () => {
+    const shipment = await createShipment(jnbWarehouseId, 'SHP-TRACK-3', admin.id);
+
+    await request(app)
+      .post(`/api/shipments/${shipment.id}/location`)
+      .set('Authorization', auth(employee))
+      .send({ latitude: 100, longitude: 28 })
+      .expect(400);
+
+    await request(app)
+      .post(`/api/shipments/${shipment.id}/location`)
+      .set('Authorization', auth(otherEmployee))
+      .send({ latitude: -26.14, longitude: 28.24 })
+      .expect(403);
+
+    await request(app)
+      .get(`/api/shipments/${shipment.id}/tracking`)
+      .set('Authorization', auth(otherEmployee))
+      .expect(403);
   });
 });
 

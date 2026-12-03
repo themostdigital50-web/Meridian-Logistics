@@ -37,81 +37,117 @@ enum StockMovementType {
   SET
 }
 
+enum TrackingSource {
+  DRIVER
+  SIMULATED
+  DEVICE
+  IMPORT
+}
+
+enum MilestoneCode {
+  CREATED
+  PICKED_UP
+  DEPARTED_ORIGIN
+  CHECKPOINT
+  ARRIVED_DESTINATION
+  DELIVERED
+  DELAYED
+}
+
+enum EtaConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
 model Warehouse {
-  id               String           @id @default(uuid())
-  code             String           @unique
-  name             String
-  location         String
-  address          String
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
-  users            User[]
-  inventory        InventoryStock[]
-  originShipments  Shipment[]       @relation("OriginWarehouse")
-  destShipments    Shipment[]       @relation("DestWarehouse")
-  activityLogs     ActivityLog[]
+  id              String           @id @default(uuid())
+  code            String           @unique
+  name            String
+  location        String
+  address         String
+  latitude        Float?
+  longitude       Float?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  users           User[]
+  inventory       InventoryStock[]
+  originShipments Shipment[]       @relation("OriginWarehouse")
+  destShipments   Shipment[]       @relation("DestWarehouse")
+  activityLogs    ActivityLog[]
 }
 
 model User {
-  id            String        @id @default(uuid())
-  fullName      String
-  email         String        @unique
-  passwordHash  String
-  role          Role          @default(EMPLOYEE)
-  warehouseId   String
-  warehouse     Warehouse     @relation(fields: [warehouseId], references: [id])
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  shipments     Shipment[]    @relation("CreatedShipments")
-  shipmentLogs  ShipmentHistory[]
-  activityLogs  ActivityLog[]
+  id             String              @id @default(uuid())
+  fullName       String
+  email          String              @unique
+  passwordHash   String
+  role           Role                @default(EMPLOYEE)
+  warehouseId    String
+  warehouse      Warehouse           @relation(fields: [warehouseId], references: [id])
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  shipments      Shipment[]          @relation("CreatedShipments")
+  milestones     ShipmentMilestone[] @relation("CreatedMilestones")
+  shipmentLogs   ShipmentHistory[]
+  activityLogs   ActivityLog[]
   stockMovements StockMovement[]
 }
 
 model Product {
-  id             String           @id @default(uuid())
-  sku            String           @unique
-  name           String
-  description    String?
-  category       String
-  reorderLevel   Int              @default(10)
-  unit           String           @default("units")
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  inventory      InventoryStock[]
-  shipmentItems  ShipmentItem[]
+  id            String           @id @default(uuid())
+  sku           String           @unique
+  name          String
+  description   String?
+  category      String
+  reorderLevel  Int              @default(10)
+  unit          String           @default("units")
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  inventory     InventoryStock[]
+  shipmentItems ShipmentItem[]
 }
 
 model InventoryStock {
-  id          String     @id @default(uuid())
+  id          String          @id @default(uuid())
   warehouseId String
-  warehouse   Warehouse  @relation(fields: [warehouseId], references: [id])
+  warehouse   Warehouse       @relation(fields: [warehouseId], references: [id])
   productId   String
-  product     Product    @relation(fields: [productId], references: [id])
-  quantity    Int        @default(0)
-  updatedAt   DateTime   @updatedAt
+  product     Product         @relation(fields: [productId], references: [id])
+  quantity    Int             @default(0)
+  updatedAt   DateTime        @updatedAt
   movements   StockMovement[]
 
   @@unique([warehouseId, productId])
 }
 
 model Shipment {
-  id                    String           @id @default(uuid())
-  referenceNumber       String           @unique
-  originWarehouseId     String
-  originWarehouse       Warehouse        @relation("OriginWarehouse", fields: [originWarehouseId], references: [id])
-  destinationAddress    String
+  id                     String                  @id @default(uuid())
+  referenceNumber        String                  @unique
+  originWarehouseId      String
+  originWarehouse        Warehouse               @relation("OriginWarehouse", fields: [originWarehouseId], references: [id])
+  destinationAddress     String
   destinationWarehouseId String?
-  destinationWarehouse  Warehouse?       @relation("DestWarehouse", fields: [destinationWarehouseId], references: [id])
-  status                ShipmentStatus   @default(PENDING)
-  expectedDelivery      DateTime
-  actualDelivery        DateTime?
-  createdById           String
-  createdBy             User             @relation("CreatedShipments", fields: [createdById], references: [id])
-  createdAt             DateTime         @default(now())
-  updatedAt             DateTime         @updatedAt
-  items                 ShipmentItem[]
-  history               ShipmentHistory[]
+  destinationWarehouse   Warehouse?              @relation("DestWarehouse", fields: [destinationWarehouseId], references: [id])
+  status                 ShipmentStatus          @default(PENDING)
+  expectedDelivery       DateTime
+  actualDelivery         DateTime?
+  createdById            String
+  createdBy              User                    @relation("CreatedShipments", fields: [createdById], references: [id])
+  plannedDistanceKm      Float?
+  travelledKm            Float                   @default(0)
+  progressPercent        Int                     @default(0)
+  lastLatitude           Float?
+  lastLongitude          Float?
+  lastLocationAt         DateTime?
+  estimatedArrival       DateTime?
+  etaConfidence          EtaConfidence?
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  items                  ShipmentItem[]
+  history                ShipmentHistory[]
+  trackingPoints         ShipmentTrackingPoint[]
+  milestones             ShipmentMilestone[]
 }
 
 model ShipmentItem {
@@ -133,6 +169,39 @@ model ShipmentHistory {
   updatedBy      User            @relation(fields: [updatedById], references: [id])
   notes          String?
   timestamp      DateTime        @default(now())
+}
+
+model ShipmentTrackingPoint {
+  id             String         @id @default(uuid())
+  shipmentId     String
+  shipment       Shipment       @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  latitude       Float
+  longitude      Float
+  accuracyMeters Float?
+  speedKph       Float?
+  heading        Float?
+  source         TrackingSource @default(DRIVER)
+  capturedAt     DateTime
+  createdAt      DateTime       @default(now())
+
+  @@index([shipmentId, capturedAt])
+}
+
+model ShipmentMilestone {
+  id          String        @id @default(uuid())
+  shipmentId  String
+  shipment    Shipment      @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  code        MilestoneCode
+  occurredAt  DateTime      @default(now())
+  latitude    Float?
+  longitude   Float?
+  note        String?
+  createdById String?
+  createdBy   User?         @relation("CreatedMilestones", fields: [createdById], references: [id])
+  createdAt   DateTime      @default(now())
+
+  @@unique([shipmentId, code])
+  @@index([shipmentId, occurredAt])
 }
 
 model ActivityLog {
@@ -165,4 +234,3 @@ model StockMovement {
   @@index([warehouseId, timestamp])
   @@index([productId, timestamp])
 }
-

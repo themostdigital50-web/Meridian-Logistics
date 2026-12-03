@@ -1,11 +1,24 @@
 import { useEffect, useRef } from 'react';
 import { getToken } from './api';
 
-export type LiveEventType = 'shipment-created' | 'shipment-updated' | 'stock-adjusted';
+export type LiveEventType =
+  | 'shipment-created'
+  | 'shipment-updated'
+  | 'stock-adjusted'
+  | 'shipment-location'
+  | 'shipment-milestone'
+  | 'eta-updated';
 
 type LiveEventHandler = (type: LiveEventType, payload: Record<string, unknown>) => void;
 
-const EVENTS: LiveEventType[] = ['shipment-created', 'shipment-updated', 'stock-adjusted'];
+const EVENTS: LiveEventType[] = [
+  'shipment-created',
+  'shipment-updated',
+  'stock-adjusted',
+  'shipment-location',
+  'shipment-milestone',
+  'eta-updated',
+];
 const DEBOUNCE_MS = 400;
 
 const clearTimers = (timers: Map<LiveEventType, ReturnType<typeof setTimeout>>): void => {
